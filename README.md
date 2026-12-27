@@ -47,6 +47,54 @@ It is idempotent, so starting the app against an empty database is enough to set
 
 ## API
 
+
+A double-entry ledger API. Money moves between accounts as transactions built from postings that
+must sum to zero, and that rule is enforced by the database itself: a deferred constraint trigger
+rejects any transaction whose postings do not balance, even if a bug in the API lets one through.
+Posted rows are append-only, so a mistake is fixed with a reversing transaction rather than an edit
+and the history stays auditable.
+
+- Live demo: https://ledgerline-mu-lyart.vercel.app (open instance, no login: anyone with the link
+  can post to the same ledger, so treat it as public scratch space)
+- Repository: https://github.com/ankushsingh21123-blip/ledgerline
+- Stack: Node.js, Express, PostgreSQL, Zod
+- Tests: 31, run with `npm test`
+
+## What it does
+
+- Create accounts (asset, liability, equity, income, expense) in a currency. Assets and expenses
+  cannot be credited below zero by default; liability, equity and income accounts carry a credit
+  balance, so a negative signed balance is normal there.
+- Post a transaction: two or more postings that sum to zero, in one currency, with an optional
+  idempotency key so a retried request cannot move money twice.
+- Reverse a transaction: writes the opposite postings and links the two rows both ways. A reversal
+  cannot itself be reversed, and a transaction can only be reversed once.
+- Read balances per account, a running statement for one account with an opening balance and a
+  window, and a trial balance that sums to zero in every currency.
+
+## Quick start
+
+```bash
+docker compose up -d db                      # Postgres 16 on localhost:5432
+export DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline
+export TEST_DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline_test
+
+npm install
+npm test                                     # 31 tests against a real Postgres
+npm start                                    # http://localhost:3000
+```
+
+`docker compose up -d db` creates the `ledgerline` database only. Create the test database once:
+
+```bash
+docker compose exec db createdb -U ledger ledgerline_test
+```
+
+The schema lives in `db/schema.sql` and is applied automatically at boot (and by the test harness).
+It is idempotent, so starting the app against an empty database is enough to set it up.
+
+## API
+
 All request and response bodies are JSON. Errors use one shape:
 
 ```json
@@ -105,7 +153,7 @@ curl -s -X POST localhost:3000/transactions/<transaction-id>/reverse
 
 ## Schema
 
-Four relations, one view, four triggers:
+Three tables, one view, four triggers:
 
 ```
 accounts(id, code unique, name, type account_type, currency, allow_negative, created_at, archived_at)
@@ -165,11 +213,11 @@ request. The public page in `public/` is the small console that talks to the sam
 
 ## Attribution
 
-Built by Ankush Singh with AI assistance (Claude, working through Instinct). The schema, routes,
-tests and page were written for this project; no third-party application code was copied. It stands
-on three open-source libraries, all MIT licensed: [Express](https://expressjs.com/) for HTTP,
-[node-postgres (`pg`)](https://node-postgres.com/) for the database driver, and
-[Zod](https://zod.dev/) for request validation.
+Written by Claude (Anthropic), working through Instinct, on Ankush Singh's brief and under his
+direction. The schema, routes, tests and page were produced that way; no third-party application
+code was copied. It stands on three open-source libraries, all MIT licensed:
+[Express](https://expressjs.com/) for HTTP, [node-postgres (`pg`)](https://node-postgres.com/) for
+the database driver, and [Zod](https://zod.dev/) for request validation.
 
 ## Licence
 
