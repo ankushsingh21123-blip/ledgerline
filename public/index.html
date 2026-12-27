@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ledgerline — double-entry ledger API</title>
+    <style>
+      :root {
+        --ink: #12161f;
+        --muted: #5d6675;
+        --line: #dfe3ea;
+        --bg: #f6f7f9;
+        --accent: #1f5eff;
+        --bad: #b42318;
+        --good: #067647;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      header {
+        background: #101828;
+        color: #fff;
+        padding: 28px 20px 24px;
+      }
+      header h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+      header p { margin: 0; max-width: 720px; color: #cbd5e1; }
+      header a { color: #a7c0ff; }
+      main { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+      @media (max-width: 780px) { main { grid-template-columns: 1fr; } }
+      .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+      .wide { grid-column: 1 / -1; }
+      h2 { margin: 0 0 12px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+      label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+      input, select, button { font: inherit; }
+      input, select {
+        width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff;
+      }
+      button {
+        margin-top: 14px; padding: 9px 14px; border-radius: 6px; border: 1px solid var(--accent);
+        background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
+      }
+      button.secondary { background: #fff; color: var(--accent); }
+      button:disabled { opacity: 0.55; cursor: default; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+      th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+      td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+      .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2ff; color: #3538cd; font-size: 12px; }
+      .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+      #status { grid-column: 1 / -1; margin: 0; min-height: 20px; font-size: 14px; }
+      #status.bad { color: var(--bad); }
+      #status.good { color: var(--good); }
+      .balance-ok { color: var(--good); font-weight: 600; }
+      .balance-bad { color: var(--bad); font-weight: 600; }
+      footer { max-width: 980px; margin: 0 auto; padding: 0 16px 40px; color: var(--muted); font-size: 13px; }
+      code { background: #f1f3f7; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Ledgerline</h1>
+      <p>
+        A double-entry ledger API. Every transaction is a set of postings that must sum to zero, and
+        the database enforces that rule itself: an unbalanced transaction cannot be committed, even
+        if the API code tries to write one.
+      </p>
+      <p style="margin-top: 10px">
+        <span id="health">checking the database…</span> ·
+        <a href="https://github.com/ankushsingh21123-blip/ledgerline">source and API docs</a>
+      </p>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>1. Create an account</h2>
+        <form id="account-form">
+          <label for="code">Code</label>
+          <input id="code" name="code" placeholder="CASH-INR" autocomplete="off" required />
+          <label for="name">Name</label>
+          <input id="name" name="name" placeholder="Cash on hand" autocomplete="off" required />
+          <label for="type">Type</label>
+          <select id="type" name="type">
+            <option value="asset">asset</option>
+            <option value="liability">liability</option>
+            <option value="equity">equity</option>
+            <option value="income">income</option>
+            <option value="expense">expense</option>
+          </select>
+          <label for="currency">Currency</label>
+          <input id="currency" name="currency" value="INR" maxlength="3" autocomplete="off" required />
+          <button type="submit">Create account</button>
+        </form>
+        <p class="hint">
+          A new asset account starts at zero and cannot be credited below zero. Liability, equity and
+          income accounts may hold a negative balance, which is normal for a credit balance.
+        </p>
+        <button id="starter" class="secondary" type="button">Add starter accounts (Cash, Bank, Sales)</button>
+      </section>
+
+      <section class="card">
+        <h2>2. Post a transaction</h2>
+        <form id="tx-form">
+          <label for="from">Credit from</label>
+          <select id="from" required></select>
+          <label for="to">Debit to</label>
+          <select id="to" required></select>
+          <label for="amount">Amount</label>
+          <input id="amount" type="number" min="0.01" step="0.01" value="100.00" required />
+          <label for="description">Description</label>
+          <input id="description" value="Cash sale" maxlength="200" required />
+          <button type="submit">Post transaction</button>
+        </form>
+        <p class="hint">
+          Amounts are entered in major units and stored as integer minor units, so no rounding drift
+          can creep into a balance. Debits are positive, credits negative.
+        </p>
+      </section>
+
+      <section class="card wide">
+        <h2>Accounts</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Name</th>
+              <th>Type</th>
+              <th>Currency</th>
+              <th class="num">Balance</th>
+              <th class="num">Postings</th>
+            </tr>
+          </thead>
+          <tbody id="account-rows">
+            <tr><td colspan="6" class="hint">No accounts yet. Create one above.</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card wide">
+        <h2>Trial balance</h2>
+        <div id="trial" class="hint">Nothing posted yet.</div>
+      </section>
+
+      <section class="card wide">
+        <h2>Recent transactions</h2>
+        <div id="txs" class="hint">No transactions yet.</div>
+      </section>
+
+      <p id="status" role="status"></p>
+    </main>
+
+    <footer>
+      <p>
+        This is an open demo instance: anyone with the link can create accounts and post transactions
+        to the same ledger, so treat it as public scratch space and do not put anything private in it.
+        Built by Ankush Singh with AI assistance, on Express, Postgres and Zod (all MIT licensed); see
+        the repository README for the full notes.
+      </p>
+    </footer>
+
+    <script>
+      const statusEl = document.getElementById('status');
+      const accountsBody = document.getElementById('account-rows');
+      const trialEl = document.getElementById('trial');
+      const txsEl = document.getElementById('txs');
+      const fromSelect = document.getElementById('from');
+      const toSelect = document.getElementById('to');
+      let accounts = [];
+
+      function setStatus(message, kind) {
+        statusEl.textContent = message || '';
+        statusEl.className = kind || '';
+      }
+
+      async function api(path, options) {
+        const response = await fetch(path, options);
+        let body = null;
+        try {
+          body = await response.json();
+        } catch (err) {
+          body = null;
+        }
+        if (!response.ok) {
+          const detail = body && body.error ? body.error.message : 'request failed';
+          const extra =
+            body && body.error && Array.isArray(body.error.details)
+              ? ' (' + body.error.details.map((d) => d.path + ': ' + d.message).join('; ') + ')'
+              : '';
+          throw new Error(detail + extra);
+        }
+        return body;
+      }
+
+      function money(minor, currency) {
+        const value = Number(minor) / 100;
+        return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + currency;
+      }
+
+      function fillSelects() {
+        const options = accounts
+          .map((a) => `<option value="${a.id}">${a.code} — ${a.name} (${money(a.balance_minor, a.currency)})</option>`)
+          .join('');
+        fromSelect.innerHTML = options;
+        toSelect.innerHTML = options;
+        if (accounts.length > 1) toSelect.selectedIndex = 1;
+      }
+
+      function renderAccounts() {
+        if (accounts.length === 0) {
+          accountsBody.innerHTML = '<tr><td colspan="6" class="hint">No accounts yet. Create one above.</td></tr>';
+          return;
+        }
+        accountsBody.innerHTML = accounts
+          .map(
+            (a) => `<tr>
+              <td><code>${a.code}</code></td>
+              <td>${a.name}</td>
+              <td><span class="pill">${a.type}</span></td>
+              <td>${a.currency}</td>
+              <td class="num">${money(a.balance_minor, a.currency)}</td>
+              <td class="num">${a.posting_count}</td>
+            </tr>`,
+          )
+          .join('');
+      }
+
+      function renderTrial(trial) {
+        if (!trial || trial.currencies.length === 0) {
+          trialEl.className = 'hint';
+          trialEl.textContent = 'Nothing posted yet.';
+          return;
+        }
+        trialEl.className = '';
+        trialEl.innerHTML = trial.currencies
+          .map((bucket) => {
+            const rows = bucket.totals_by_type
+              .map(
+                (t) =>
+                  `<tr><td><span class="pill">${t.type}</span></td><td class="num">${t.accounts}</td><td class="num">${money(t.total_minor, bucket.currency)}</td></tr>`,
+              )
+              .join('');
+            const verdict = bucket.balanced
+              ? '<span class="balance-ok">balanced</span>'
+              : '<span class="balance-bad">out of balance</span>';
+            return `<table style="margin-bottom:10px">
+              <thead><tr><th>Type</th><th class="num">Accounts</th><th class="num">Total</th></tr></thead>
+              <tbody>${rows}</tbody>
+              <tfoot><tr><th>${bucket.currency} total</th><th></th><th class="num">${money(bucket.total_minor, bucket.currency)} ${verdict}</th></tr></tfoot>
+            </table>`;
+          })
+          .join('');
+      }
+
+      function renderTransactions(list) {
+        if (!list || list.length === 0) {
+          txsEl.className = 'hint';
+          txsEl.textContent = 'No transactions yet.';
+          return;
+        }
+        txsEl.className = '';
+        txsEl.innerHTML = list
+          .map((t) => {
+            const legs = t.postings
+              .map(
+                (p) =>
+                  `<tr><td><code>${p.account_code}</code></td><td class="num">${p.amount_minor > 0 ? '+' : ''}${p.amount_minor / 100}</td></tr>`,
+              )
+              .join('');
+            const when = new Date(t.occurred_at).toLocaleString();
+            const tag = t.reversed_by
+              ? ' <span class="pill">reversed</span>'
+              : t.reverses
+                ? ' <span class="pill">reversal</span>'
+                : '';
+            return `<details style="border-bottom:1px solid var(--line);padding:8px 0">
+              <summary><strong>${t.description}</strong>${tag} <span class="hint">${when}</span></summary>
+              <table><tbody>${legs}</tbody></table>
+            </details>`;
+          })
+          .join('');
+      }
+
+      async function refresh() {
+        const [accountList, trial, transactions] = await Promise.all([
+          api('/accounts?limit=200'),
+          api('/reports/trial-balance'),
+          api('/transactions?limit=10'),
+        ]);
+        accounts = accountList.accounts;
+        renderAccounts();
+        renderTrial(trial);
+        renderTransactions(transactions.transactions);
+        fillSelects();
+      }
+
+      document.getElementById('account-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const payload = {
+          code: document.getElementById('code').value.trim().toUpperCase(),
+          name: document.getElementById('name').value.trim(),
+          type: document.getElementById('type').value,
+          currency: document.getElementById('currency').value.trim().toUpperCase(),
+        };
+        try {
+          await api('/accounts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          setStatus('Account ' + payload.code + ' created.', 'good');
+          event.target.reset();
+          document.getElementById('currency').value = 'INR';
+          await refresh();
+        } catch (err) {
+          setStatus(err.message, 'bad');
+        }
+      });
+
+      document.getElementById('starter').addEventListener('click', async (event) => {
+        event.target.disabled = true;
+        const starters = [
+          { code: 'CASH-INR', name: 'Cash on hand', type: 'asset', currency: 'INR' },
+          { code: 'BANK-INR', name: 'Bank account', type: 'asset', currency: 'INR' },
+          { code: 'SALES-INR', name: 'Sales', type: 'income', currency: 'INR' },
+        ];
+        const created = [];
+        for (const account of starters) {
+          try {
+            await api('/accounts', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(account),
+            });
+            created.push(account.code);
+          } catch (err) {
+            // Already there from an earlier click: that is fine.
+          }
+        }
+        event.target.disabled = false;
+        setStatus(created.length ? 'Created ' + created.join(', ') + '.' : 'Starter accounts already exist.', 'good');
+        await refresh();
+      });
+
+      document.getElementById('tx-form').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const fromId = fromSelect.value;
+        const toId = toSelect.value;
+        if (!fromId || !toId) {
+          setStatus('Create at least two accounts first.', 'bad');
+          return;
+        }
+        if (fromId === toId) {
+          setStatus('Pick two different accounts.', 'bad');
+          return;
+        }
+        const major = Number(document.getElementById('amount').value);
+        const minor = Math.round(major * 100);
+        const payload = {
+          description: document.getElementById('description').value.trim(),
+          entries: [
+            { account_id: toId, amount_minor: minor },
+            { account_id: fromId, amount_minor: -minor },
+          ],
+        };
+        try {
+          await api('/transactions', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          setStatus('Transaction posted.', 'good');
+          await refresh();
+        } catch (err) {
+          setStatus(err.message, 'bad');
+        }
+      });
+
+      (async () => {
+        try {
+          const health = await api('/health');
+          document.getElementById('health').textContent =
+            'API ' + health.status + ', database ' + health.database;
+        } catch (err) {
+          document.getElementById('health').textContent = 'API unreachable';
+        }
+        try {
+          await refresh();
+        } catch (err) {
+          setStatus(err.message, 'bad');
+        }
+      })();
+    </script>
+  </body>
+</html>

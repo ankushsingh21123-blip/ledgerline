@@ -1,0 +1,15 @@
+# A local Postgres for development and tests.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger
+      POSTGRES_DB: ledgerline
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledger -d ledgerline"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

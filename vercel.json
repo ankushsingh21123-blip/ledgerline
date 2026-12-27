@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/health", "destination": "/api" },
+    { "source": "/accounts", "destination": "/api" },
+    { "source": "/accounts/:path*", "destination": "/api" },
+    { "source": "/transactions", "destination": "/api" },
+    { "source": "/transactions/:path*", "destination": "/api" },
+    { "source": "/reports/:path*", "destination": "/api" }
+  ],
+  "functions": {
+    "api/index.js": { "memory": 512, "maxDuration": 30 }
+  }
+}

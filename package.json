@@ -1,0 +1,22 @@
+{
+  "name": "ledgerline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A double-entry ledger API where the database itself refuses to store a transaction that does not balance.",
+  "license": "MIT",
+  "author": "Ankush Singh",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --test-concurrency=1 test/accounts.test.js test/transactions.test.js test/reports.test.js",
+    "db:reset": "node scripts/reset-db.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "zod": "^3.24.1"
+  }
+}
