@@ -91,6 +91,15 @@ test('GET /accounts/:id/statement honours the from window', async () => {
   assert.equal(res.body.closing_balance_minor, 100000);
 });
 
+test('query endpoints ignore extra parameters added by a proxy or host', async () => {
+  const res = await api.get(`/accounts/${cash.id}/statement?path=/accounts/${cash.id}/statement&x-vercel-id=abc`);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.closing_balance_minor, 100000);
+
+  const list = await api.get('/accounts?path=/accounts&limit=10');
+  assert.equal(list.status, 200);
+});
+
 test('GET /accounts/:id/statement returns 404 for an unknown account', async () => {
   const res = await api.get('/accounts/00000000-0000-4000-8000-000000000000/statement');
   assert.equal(res.status, 404);

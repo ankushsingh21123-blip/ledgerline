@@ -26,12 +26,13 @@ const accountCreate = z
   })
   .strict();
 
-const accountListQuery = z
-  .object({
-    type: z.enum(ACCOUNT_TYPES).optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(100),
-  })
-  .strict();
+// Query strings are not fully under the caller's control: proxies and hosting
+// platforms append their own parameters, so unknown keys are stripped, not
+// rejected. Request bodies are still validated strictly.
+const accountListQuery = z.object({
+  type: z.enum(ACCOUNT_TYPES).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
 
 const entrySchema = z
   .object({
@@ -74,20 +75,16 @@ const transactionCreate = z
     }
   });
 
-const transactionListQuery = z
-  .object({
-    account_id: z.string().uuid().optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(50),
-    before: z.string().datetime({ offset: true }).optional(),
-  })
-  .strict();
+const transactionListQuery = z.object({
+  account_id: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  before: z.string().datetime({ offset: true }).optional(),
+});
 
-const statementQuery = z
-  .object({
-    from: z.string().datetime({ offset: true }).optional(),
-    to: z.string().datetime({ offset: true }).optional(),
-  })
-  .strict();
+const statementQuery = z.object({
+  from: z.string().datetime({ offset: true }).optional(),
+  to: z.string().datetime({ offset: true }).optional(),
+});
 
 module.exports = {
   ACCOUNT_TYPES,
