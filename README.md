@@ -6,9 +6,11 @@ rejects any transaction whose postings do not balance, even if a bug in the API 
 Posted rows are append-only, so a mistake is fixed with a reversing transaction rather than an edit
 and the history stays auditable.
 
+- Live demo: https://ledgerline-mu-lyart.vercel.app (open instance, no login: anyone with the link
+  can post to the same ledger, so treat it as public scratch space)
 - Repository: https://github.com/ankushsingh21123-blip/ledgerline
 - Stack: Node.js, Express, PostgreSQL, Zod
-- Tests: 30, run with `npm test`
+- Tests: 31, run with `npm test`
 
 ## What it does
 
@@ -30,7 +32,7 @@ export DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline
 export TEST_DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline_test
 
 npm install
-npm test                                     # 30 tests against a real Postgres
+npm test                                     # 31 tests against a real Postgres
 npm start                                    # http://localhost:3000
 ```
 
@@ -144,6 +146,14 @@ race between two identical requests is resolved by the unique index.
 failures carry a stable code (`insufficient_funds`, `currency_mismatch`, `already_reversed`,
 `cannot_reverse_reversal`, `account_archived`); Postgres constraint violations are mapped to 400,
 409 or 422 rather than leaking as 500s.
+
+## Deployment
+
+The demo runs as a single Vercel serverless function (`api/index.js` exports the Express app;
+`vercel.json` rewrites the API paths to it) against a Neon Postgres database on its free tier,
+connected through Vercel's storage integration. Nothing here needs a paid plan or a card. The schema
+is applied at boot under an advisory lock, so a fresh database initialises itself on the first
+request. The public page in `public/` is the small console that talks to the same API.
 
 ## What this is not
 
