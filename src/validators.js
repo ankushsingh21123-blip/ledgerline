@@ -36,10 +36,12 @@ const accountListQuery = z.object({
 
 const entrySchema = z
   .object({
-    account_id: z.string().uuid('account_id must be a UUID'),
+    account_id: z.string().uuid('account_id must be a UUID').toLowerCase(),
     amount_minor: z
       .number({ invalid_type_error: 'amount_minor must be a number of minor units' })
       .int('amount_minor must be an integer')
+      .min(-1_000_000_000_000)
+      .max(1_000_000_000_000)
       .refine((value) => value !== 0, 'amount_minor must not be zero'),
   })
   .strict();

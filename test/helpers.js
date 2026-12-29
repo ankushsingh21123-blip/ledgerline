@@ -4,36 +4,34 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Client } = require('pg');
 
-// The tests run against a real Postgres. TEST_DATABASE_URL wins; DATABASE_URL
-// is the fallback so a single exported URL is enough to run everything.
-if (!process.env.TEST_DATABASE_URL && process.env.DATABASE_URL) {
-  process.env.TEST_DATABASE_URL = process.env.DATABASE_URL;
+// Resets are destructive. Never fall back to the application's database.
+const testUrl = process.env.TEST_DATABASE_URL;
+if (!testUrl || !new URL(testUrl).pathname.endsWith('_test')) {
+  throw new Error('Set TEST_DATABASE_URL to a disposable database ending in _test');
 }
-if (!process.env.DATABASE_URL && process.env.TEST_DATABASE_URL) {
-  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
-}
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    'Set TEST_DATABASE_URL (or DATABASE_URL) before running the tests. `docker compose up -d db` then export the URL from .env.example.',
-  );
-}
+process.env.DATABASE_URL = testUrl;
 
 const SCHEMA = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
 
 async function resetDatabase() {
   const client = new Client({ connectionString: process.env.TEST_DATABASE_URL });
   await client.connect();
-  await client.query('DROP SCHEMA IF EXISTS public CASCADE');
-  await client.query('CREATE SCHEMA public');
-  await client.query(SCHEMA);
-  await client.end();
+  try {
+    const { rows: [db] } = await client.query('SELECT current_database() AS name');
+    if (!db.name.endsWith('_test')) throw new Error('Cannot reset a non-test database');
+    await client.query('DROP SCHEMA IF EXISTS public CASCADE');
+    await client.query('CREATE SCHEMA public');
+    await client.query(SCHEMA);
+  } finally {
+    await client.end();
+  }
 }
 
 async function startServer() {
   const { createApp } = require('../src/app');
   const { closePool } = require('../src/db');
   const app = createApp();
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   const { port } = server.address();
   return {

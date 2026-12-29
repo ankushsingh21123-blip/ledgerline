@@ -31,7 +31,7 @@
       header a { color: #a7c0ff; }
       main { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
       @media (max-width: 780px) { main { grid-template-columns: 1fr; } }
-      .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+      .card { min-width: 0; overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
       .wide { grid-column: 1 / -1; }
       h2 { margin: 0 0 12px; font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
       label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
@@ -51,7 +51,7 @@
       td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2ff; color: #3538cd; font-size: 12px; }
       .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
-      #status { grid-column: 1 / -1; margin: 0; min-height: 20px; font-size: 14px; }
+      #status { overflow-wrap: anywhere; grid-column: 1 / -1; margin: 0; min-height: 20px; font-size: 14px; }
       #status.bad { color: var(--bad); }
       #status.good { color: var(--good); }
       .balance-ok { color: var(--good); font-weight: 600; }
@@ -200,13 +200,23 @@
         return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ' + currency;
       }
 
+      function asText(value) {
+        const node = document.createElement('span');
+        node.textContent = value;
+        return node.innerHTML;
+      }
+
       function fillSelects() {
+        const previousFrom = fromSelect.value;
+        const previousTo = toSelect.value;
         const options = accounts
-          .map((a) => `<option value="${a.id}">${a.code} — ${a.name} (${money(a.balance_minor, a.currency)})</option>`)
+          .map((a) => `<option value="${a.id}">${a.code} — ${asText(a.name)} (${money(a.balance_minor, a.currency)})</option>`)
           .join('');
         fromSelect.innerHTML = options;
         toSelect.innerHTML = options;
-        if (accounts.length > 1) toSelect.selectedIndex = 1;
+        if (accounts.some((a) => a.id === previousFrom)) fromSelect.value = previousFrom;
+        if (accounts.some((a) => a.id === previousTo)) toSelect.value = previousTo;
+        else if (accounts.length > 1) toSelect.selectedIndex = 1;
       }
 
       function renderAccounts() {
@@ -218,7 +228,7 @@
           .map(
             (a) => `<tr>
               <td><code>${a.code}</code></td>
-              <td>${a.name}</td>
+              <td>${asText(a.name)}</td>
               <td><span class="pill">${a.type}</span></td>
               <td>${a.currency}</td>
               <td class="num">${money(a.balance_minor, a.currency)}</td>
@@ -277,7 +287,7 @@
                 ? ' <span class="pill">reversal</span>'
                 : '';
             return `<details style="border-bottom:1px solid var(--line);padding:8px 0">
-              <summary><strong>${t.description}</strong>${tag} <span class="hint">${when}</span></summary>
+              <summary><strong>${asText(t.description)}</strong>${tag} <span class="hint">${when}</span></summary>
               <table><tbody>${legs}</tbody></table>
             </details>`;
           })
@@ -345,8 +355,11 @@
         await refresh();
       });
 
+      let pendingTransfer;
       document.getElementById('tx-form').addEventListener('submit', async (event) => {
         event.preventDefault();
+        const button = event.currentTarget.querySelector('button[type="submit"]');
+        if (button.disabled) return;
         const fromId = fromSelect.value;
         const toId = toSelect.value;
         if (!fromId || !toId) {
@@ -366,16 +379,36 @@
             { account_id: fromId, amount_minor: -minor },
           ],
         };
+        const body = JSON.stringify(payload);
+        button.disabled = true;
+        const amount = document.getElementById('amount');
+        const submittedAmount = amount.value;
         try {
-          await api('/transactions', {
+          // A lost response can still mean the transfer committed. Retry the
+          // same draft with its original key until a receipt arrives.
+          if (pendingTransfer?.body !== body) {
+            const key = crypto.getRandomValues(new Uint32Array(4)).join('-');
+            pendingTransfer = { body, key };
+          }
+          const receipt = await api('/transactions', {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
+            headers: { 'content-type': 'application/json', 'Idempotency-Key': pendingTransfer.key },
+            body,
           });
+          if (!receipt?.transaction?.id) throw new Error('No receipt. Retry the same transfer.');
+          pendingTransfer = null;
+          if (amount.value === submittedAmount) amount.value = '';
           setStatus('Transaction posted.', 'good');
-          await refresh();
+          try {
+            await refresh();
+          } catch {
+            setStatus('Transaction posted. Reload to update balances. Do not submit again.', 'bad');
+          }
         } catch (err) {
           setStatus(err.message, 'bad');
+        } finally {
+          button.disabled = false;
+          if (document.activeElement === document.body) button.focus();
         }
       });
 

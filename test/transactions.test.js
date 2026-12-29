@@ -303,3 +303,114 @@ test('the database refuses edits and deletes on posted ledger rows', async () =>
     await client.end();
   }
 });
+
+test('spent funds cannot be reversed until restored and failed reversals leave no link', async () => {
+  const source = await createAccount('REV-SOURCE', 'Reversal source', 'asset', 'INR');
+  const movement = (amount) => api.post('/transactions', {
+    description: 'Move test funds',
+    entries: [
+      { account_id: source.id, amount_minor: amount },
+      { account_id: sales.id, amount_minor: -amount },
+    ],
+  });
+  const deposit = await movement(400);
+  const path = '/transactions/' + deposit.body.transaction.id;
+  assert.equal((await movement(-350)).status, 201);
+  const rejected = await api.post(path + '/reverse');
+  assert.equal(rejected.status, 422);
+  assert.equal(rejected.body.error.code, 'insufficient_funds');
+  assert.equal((await api.get(path)).body.transaction.reversed_by, null);
+  const read = await api.get('/accounts/' + source.id);
+  assert.equal(read.body.account.balance_minor, 50);
+  assert.equal(read.body.account.posting_count, 2);
+  await movement(350);
+  assert.equal((await api.post(path + '/reverse')).status, 201);
+  assert.equal((await api.get('/accounts/' + source.id)).body.account.balance_minor, 0);
+});
+
+test('a reversal and a transfer competing for the same funds cannot both commit', async () => {
+  const source = await createAccount('REV-RACE', 'Race source', 'asset', 'INR');
+  const deposit = await api.post('/transactions', {
+    description: 'Fund test account',
+    entries: [
+      { account_id: source.id, amount_minor: 500 },
+      { account_id: sales.id, amount_minor: -500 },
+    ],
+  });
+  const results = await Promise.all([
+    api.post('/transactions/' + deposit.body.transaction.id + '/reverse'),
+    api.post('/transactions', {
+      description: 'Spend test funds',
+      entries: [
+        { account_id: bank.id, amount_minor: 500 },
+        { account_id: source.id, amount_minor: -500 },
+      ],
+    }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 422]);
+  assert.equal((await api.get('/accounts/' + source.id)).body.account.balance_minor, 0);
+});
+
+test('concurrent retries at the balance limit make one debit and replay one receipt', async () => {
+  const source = await createAccount('REPLAY-CASH', 'Replay cash', 'asset', 'INR');
+  await api.post('/transactions', {
+    description: 'Fund test account',
+    entries: [
+      { account_id: source.id, amount_minor: 200 },
+      { account_id: sales.id, amount_minor: -200 },
+    ],
+  });
+  const payload = {
+    reference: 'same-transfer',
+    description: 'Spend test funds',
+    entries: [
+      { account_id: bank.id, amount_minor: 200 },
+      { account_id: source.id, amount_minor: -200 },
+    ],
+  };
+  const attempts = await Promise.all(Array.from({ length: 6 }, () => api.post('/transactions', payload)));
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 200, 200, 200, 200, 201]);
+  assert.equal(new Set(attempts.map((r) => r.body.transaction.id)).size, 1);
+  const changed = await api.post('/transactions', { ...payload, description: 'Different transfer' });
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.error.code, 'idempotency_conflict');
+  assert.equal((await api.get('/accounts/' + source.id)).body.account.posting_count, 2);
+});
+
+test('UUID case cannot bypass the balance or repeated-account checks', async () => {
+  const account = await createAccount('CASE-CASH', 'Case cash', 'asset', 'INR');
+  const payload = {
+    description: 'Mixed UUID case',
+    entries: [
+      { account_id: account.id.toUpperCase(), amount_minor: -500 },
+      { account_id: sales.id, amount_minor: 500 },
+    ],
+  };
+  assert.equal((await api.post('/transactions', payload)).status, 422);
+  payload.entries[1].account_id = account.id;
+  assert.equal((await api.post('/transactions', payload)).status, 400);
+});
+
+test('replays compare the instant and postings independently of order', async () => {
+  const data = {
+    reference: 'instant-test',
+    description: 'Test instant',
+    occurred_at: '2026-01-01T00:00:00Z',
+    entries: [
+      { account_id: bank.id, amount_minor: 300 },
+      { account_id: sales.id, amount_minor: -300 },
+    ],
+  };
+  const send = () => api.post('/transactions', data);
+  assert.equal((await send()).status, 201);
+  data.entries.reverse();
+  data.occurred_at = '2026-01-01T05:30:00+05:30';
+  assert.equal((await send()).status, 200);
+  data.occurred_at = '2026-01-01T05:31:00+05:30';
+  assert.equal((await send()).status, 409);
+  delete data.occurred_at;
+  data.entries.forEach((e) => { e.amount_minor *= 2; });
+  assert.equal((await send()).status, 409);
+  data.entries.forEach((e) => { e.amount_minor *= 1e10; });
+  assert.equal((await send()).status, 400);
+});

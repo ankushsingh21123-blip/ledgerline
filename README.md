@@ -10,7 +10,7 @@ and the history stays auditable.
   can post to the same ledger, so treat it as public scratch space)
 - Repository: https://github.com/ankushsingh21123-blip/ledgerline
 - Stack: Node.js, Express, PostgreSQL, Zod
-- Tests: 31, run with `npm test`
+- Tests: 36, run with `npm test`
 
 ## What it does
 
@@ -32,7 +32,6 @@ export DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline
 export TEST_DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline_test
 
 npm install
-npm test                                     # 31 tests against a real Postgres
 npm start                                    # http://localhost:3000
 ```
 
@@ -40,55 +39,10 @@ npm start                                    # http://localhost:3000
 
 ```bash
 docker compose exec db createdb -U ledger ledgerline_test
+npm test
 ```
 
-The schema lives in `db/schema.sql` and is applied automatically at boot (and by the test harness).
-It is idempotent, so starting the app against an empty database is enough to set it up.
-
-## API
-
-
-A double-entry ledger API. Money moves between accounts as transactions built from postings that
-must sum to zero, and that rule is enforced by the database itself: a deferred constraint trigger
-rejects any transaction whose postings do not balance, even if a bug in the API lets one through.
-Posted rows are append-only, so a mistake is fixed with a reversing transaction rather than an edit
-and the history stays auditable.
-
-- Live demo: https://ledgerline-mu-lyart.vercel.app (open instance, no login: anyone with the link
-  can post to the same ledger, so treat it as public scratch space)
-- Repository: https://github.com/ankushsingh21123-blip/ledgerline
-- Stack: Node.js, Express, PostgreSQL, Zod
-- Tests: 31, run with `npm test`
-
-## What it does
-
-- Create accounts (asset, liability, equity, income, expense) in a currency. Assets and expenses
-  cannot be credited below zero by default; liability, equity and income accounts carry a credit
-  balance, so a negative signed balance is normal there.
-- Post a transaction: two or more postings that sum to zero, in one currency, with an optional
-  idempotency key so a retried request cannot move money twice.
-- Reverse a transaction: writes the opposite postings and links the two rows both ways. A reversal
-  cannot itself be reversed, and a transaction can only be reversed once.
-- Read balances per account, a running statement for one account with an opening balance and a
-  window, and a trial balance that sums to zero in every currency.
-
-## Quick start
-
-```bash
-docker compose up -d db                      # Postgres 16 on localhost:5432
-export DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline
-export TEST_DATABASE_URL=postgres://ledger:ledger@localhost:5432/ledgerline_test
-
-npm install
-npm test                                     # 31 tests against a real Postgres
-npm start                                    # http://localhost:3000
-```
-
-`docker compose up -d db` creates the `ledgerline` database only. Create the test database once:
-
-```bash
-docker compose exec db createdb -U ledger ledgerline_test
-```
+Tests recreate the public schema. Set `TEST_DATABASE_URL` to a disposable database whose name ends in `_test`. Both the API and test runner use that database during tests.
 
 The schema lives in `db/schema.sql` and is applied automatically at boot (and by the test harness).
 It is idempotent, so starting the app against an empty database is enough to set it up.
@@ -188,7 +142,9 @@ concurrent transfers of 200.00 against a 500.00 balance and asserts that exactly
 
 **Idempotency.** `Idempotency-Key` (or a body `reference`) is stored as a unique `reference`. A
 replay returns the original transaction with `Idempotent-Replay: true` instead of posting again; a
-race between two identical requests is resolved by the unique index.
+race between two identical requests is resolved by the unique index. Changing the description,
+postings or an explicitly supplied timestamp on a retry returns HTTP 409. Reversals take the
+same account locks and enforce the same balance limits as new transfers.
 
 **Errors are specific.** Validation failures carry a `path` and a message per field; business
 failures carry a stable code (`insufficient_funds`, `currency_mismatch`, `already_reversed`,
